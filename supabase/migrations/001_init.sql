@@ -1,0 +1,17 @@
+create extension if not exists pgcrypto;
+create table profiles(id uuid primary key references auth.users on delete cascade, full_name text, avatar_url text, currency text default 'INR', created_at timestamptz default now());
+create table transactions(id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users on delete cascade default auth.uid(), title text not null check(length(title)>0), amount numeric(12,2) not null check(amount>0), type text not null check(type in('income','expense')), category text not null, date date not null default current_date, payment_method text, description text, created_at timestamptz default now());
+create table budgets(id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users on delete cascade default auth.uid(), category text not null, month date not null, amount numeric(12,2) not null check(amount>0), unique(user_id,category,month));
+create table savings_goals(id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users on delete cascade default auth.uid(), name text not null, target_amount numeric(12,2) not null check(target_amount>0), image_url text, created_at timestamptz default now());
+create table savings_contributions(id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users on delete cascade default auth.uid(), goal_id uuid not null references savings_goals on delete cascade, amount numeric(12,2) not null check(amount>0), date date not null default current_date);
+create table subscriptions(id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users on delete cascade default auth.uid(), name text not null, amount numeric(12,2) not null check(amount>0), frequency text not null check(frequency in('weekly','monthly','yearly')), next_payment date not null, category text, active boolean default true);
+create table notifications(id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users on delete cascade default auth.uid(), kind text not null, message text not null, read boolean default false, created_at timestamptz default now());
+create table chat_history(id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users on delete cascade default auth.uid(), role text not null check(role in('user','assistant')), content text not null, created_at timestamptz default now());
+create index on transactions(user_id,date desc); create index on budgets(user_id,month); create index on chat_history(user_id,created_at);
+do $$ declare t text; begin
+ foreach t in array array['profiles','transactions','budgets','savings_goals','savings_contributions','subscriptions','notifications','chat_history'] loop
+  execute format('alter table %I enable row level security',t);
+  execute format('create policy "own rows" on %I for all using (%s = auth.uid()) with check (%s = auth.uid())',t,case when t='profiles' then 'id' else 'user_id' end,case when t='profiles' then 'id' else 'user_id' end);
+ end loop; end $$;
+create function handle_new_user() returns trigger language plpgsql security definer set search_path=public as $$ begin insert into profiles(id,full_name) values(new.id,new.raw_user_meta_data->>'full_name'); return new; end $$;
+create trigger on_auth_user_created after insert on auth.users for each row execute function handle_new_user();
